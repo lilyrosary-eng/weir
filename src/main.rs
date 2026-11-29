@@ -1711,6 +1711,7 @@ impl App {
 
         ui.with_layout(egui::Layout::bottom_up(egui::Align::RIGHT), |ui| {
             if ui.small_button("退出程序").clicked() {
+                logln!("[info] quit from panel button");
                 self.quitting = true;
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 ui.ctx().request_repaint();
