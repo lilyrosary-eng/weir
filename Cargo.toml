@@ -1,0 +1,30 @@
+[package]
+name = "weir"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "weir（堰）· 分流代理控制台与托盘（Windows / Linux）"
+
+[dependencies]
+mimalloc = { version = "0.1", default-features = false }
+serde_json = "1.0.154"
+# ksni 后端：Linux 原生 StatusNotifierItem，GNOME AppIndicators 扩展认它。
+# 默认 libappindicator 后端在本机只构造对象、不注册 D-Bus，托盘图标不显示。
+tray-icon = { version = "0.27.0", default-features = false, features = ["ksni"] }
+
+# Windows 保持原有 feature 组合（与改动前完全一致）
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts"] }
+winreg = "0.56.0"
+
+# Linux 必须显式开 x11/wayland，否则 winit 无平台后端直接 compile_error
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+# 注：ksni 后端不需要 GTK；旧的 libappindicator 后端才需要 gtk::init()
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

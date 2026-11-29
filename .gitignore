@@ -1,0 +1,6 @@
+/target/
+*.deb
+*.exe
+*.log
+*.png
+.DS_Store
