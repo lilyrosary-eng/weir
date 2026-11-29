@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=weir
+GenericName=分流代理控制台
+Comment=国内直连、海外走 WARP 的分流代理控制台
+Exec=weir
+Icon=weir
+Terminal=false
+Categories=Network;X-Proxy;
+Keywords=proxy;warp;clash;mihomo;VPN;
+StartupNotify=true
