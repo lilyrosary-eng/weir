@@ -1781,18 +1781,18 @@ impl App {
             }
         }
 
-        if ctx.input(|i| i.viewport().close_requested())
-            && self.tray.is_some()
-            && !self.quitting
-            && self.hidden_at.is_none()
-            && Instant::now() >= self.suppress_close_until
-        {
+        // 关键：只要不是"真的要退出"，任何 close_requested 都必须 CancelClose。
+        // eframe 默认行为是收到 close 就退出；即使窗口已隐藏，第二次 close
+        // 也会直接杀掉进程 —— 必须每次都取消。
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-            self.hidden_at = Some(Instant::now());
-            self.trimmed = false;
-            self.msg = "已隐藏到托盘，右键托盘图标可退出".to_string();
-            logln!("[info] window hidden to tray (close request intercepted)");
+            if self.tray.is_some() && self.hidden_at.is_none() && Instant::now() >= self.suppress_close_until {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                self.hidden_at = Some(Instant::now());
+                self.trimmed = false;
+                self.msg = "已隐藏到托盘，右键托盘图标可退出".to_string();
+                logln!("[info] window hidden to tray (close request intercepted)");
+            }
         }
 
         // 隐藏 5 秒后回收一次工作集：此时窗口不可见，GL/图集页都是冷页
