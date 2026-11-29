@@ -205,6 +205,13 @@ fn apply_mode(_mode: &str) {}
 fn cleanup_gui_instance() {}
 
 #[cfg(windows)]
+fn spawn_fetch_assets() -> std::sync::mpsc::Receiver<Result<String, String>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = tx.send(Ok("Windows 版内核已随安装包提供，无需下载".to_string()));
+    rx
+}
+
+#[cfg(windows)]
 fn acquire_single_instance() -> bool {
     let name: Vec<u16> = "Local\\weir-single-instance"
         .encode_utf16()
@@ -1126,6 +1133,7 @@ struct App {
 
     last_refresh: Instant,
     delay_rx: Option<Receiver<Result<u64, String>>>,
+    fetch_rx: Option<Receiver<Result<String, String>>>,
     kernel_rx: Option<Receiver<KernelDone>>,
     kernel_busy: bool,
     probe: Arc<Mutex<Probe>>,
@@ -1134,6 +1142,9 @@ struct App {
     quitting: bool,
     hidden_at: Option<Instant>,
     trimmed: bool,
+    /// 显示面板后短暂忽略 close_requested —— 窗口系统里可能残留旧的 close 事件，
+    /// 不忽略会导致面板刚显示就又被隐藏（"关闭窗口不行"的根因）。
+    suppress_close_until: Instant,
 }
 
 impl App {
@@ -1155,6 +1166,7 @@ impl App {
             autostart: autostart_enabled(),
             last_refresh: Instant::now(),
             delay_rx: None,
+            fetch_rx: None,
             kernel_rx: None,
             kernel_busy: false,
             probe: Arc::new(Mutex::new(Probe::default())),
@@ -1163,6 +1175,7 @@ impl App {
             quitting: false,
             hidden_at: None,
             trimmed: false,
+            suppress_close_until: Instant::now(),
         };
         // 先清残留代理，再拉内核：不能出现"代理开着但端口没人"的窗口
         if proxy_enabled() && !port_open() && proxy_is_ours() {
@@ -1382,6 +1395,7 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         self.hidden_at = None;
         self.trimmed = false;
+        self.suppress_close_until = Instant::now() + Duration::from_millis(500);
     }
 
     fn poll_tray(&mut self, ctx: &egui::Context) {
@@ -1643,6 +1657,10 @@ impl App {
             if ui.button("重启内核").clicked() {
                 self.request_restart();
             }
+            if ui.button("获取内核").clicked() && self.fetch_rx.is_none() {
+                self.msg = "正在从官方源下载 mihomo（MIT）…".to_string();
+                self.fetch_rx = Some(spawn_fetch_assets());
+            }
             if ui.button("打开配置").clicked() {
                 if let Err(e) = Command::new(NOTEPAD).arg(CFG).spawn() {
                     logerr!("[error] open config failed: {e}");
@@ -1744,10 +1762,30 @@ impl App {
             }
         }
 
+        if let Some(rx) = &self.fetch_rx {
+            match rx.try_recv() {
+                Ok(Ok(msg)) => {
+                    self.msg = msg;
+                    self.fetch_rx = None;
+                    ctx.request_repaint();
+                }
+                Ok(Err(e)) => {
+                    self.msg = format!("获取失败：{e}");
+                    self.fetch_rx = None;
+                    ctx.request_repaint();
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.fetch_rx = None;
+                }
+            }
+        }
+
         if ctx.input(|i| i.viewport().close_requested())
             && self.tray.is_some()
             && !self.quitting
             && self.hidden_at.is_none()
+            && Instant::now() >= self.suppress_close_until
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));

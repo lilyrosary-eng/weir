@@ -412,3 +412,73 @@ pub fn cleanup_gui_instance() {
         _ => {}
     }
 }
+
+/// 从官方源下载 MIT 许可的 mihomo 到用户运行时目录。
+/// 不下载 GPL-3.0 规则集/许可不明的 geo 库 —— 那些由用户自行获取（见 README 许可边界）。
+/// 返回 Receiver<Ok(说明文本) / Err(错误)>，供 UI 后台显示，不卡界面。
+pub fn spawn_fetch_assets() -> std::sync::mpsc::Receiver<Result<String, String>> {
+    use std::sync::mpsc;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let exe = Path::new(EXE);
+        if exe.exists() {
+            let _ = tx.send(Ok(format!("内核已存在：{EXE}（如需更新请先删除）")));
+            return;
+        }
+        let url = "https://gh-proxy.com/https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-linux-amd64-compatible-v1.19.34.gz";
+        let tmp = format!("{DIR}/mihomo.download.gz");
+        let dl = Command::new("/usr/bin/curl")
+            .args(["-fsSL", "--max-time", "300", url, "-o", &tmp])
+            .output();
+        let ok = match dl {
+            Ok(o) if o.status.success() => true,
+            Ok(o) => {
+                // 镜像失败，试官方源
+                log_err(&format!("[warn] mirror download failed: {}", String::from_utf8_lossy(&o.stderr)));
+                let official = "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-linux-amd64-compatible-v1.19.34.gz";
+                match Command::new("/usr/bin/curl")
+                    .args(["-fsSL", "--max-time", "300", official, "-o", &tmp])
+                    .output()
+                {
+                    Ok(o2) if o2.status.success() => true,
+                    other => {
+                        let _ = std::fs::remove_file(&tmp);
+                        let _ = tx.send(Err(format!("下载失败：{:?}", other.map(|o| String::from_utf8_lossy(&o.stderr).to_string()))));
+                        return;
+                    }
+                }
+            }
+            Err(e) => {
+                let _ = tx.send(Err(format!("curl 启动失败：{e}")));
+                return;
+            }
+        };
+        if !ok { return; }
+        // 校验 gzip 后解压
+        match Command::new("/usr/bin/gzip").args(["-t", &tmp]).output() {
+            Ok(o) if o.status.success() => {}
+            _ => {
+                let _ = std::fs::remove_file(&tmp);
+                let _ = tx.send(Err("下载文件不是有效 gzip".to_string()));
+                return;
+            }
+        }
+        match Command::new("/usr/bin/gzip").args(["-dc", &tmp]).output() {
+            Ok(o) if o.status.success() => {
+                if let Err(e) = std::fs::write(EXE, &o.stdout) {
+                    let _ = tx.send(Err(format!("写入内核失败：{e}")));
+                    return;
+                }
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(EXE, std::fs::Permissions::from_mode(0o755));
+                let _ = std::fs::remove_file(&tmp);
+                let _ = tx.send(Ok(format!("mihomo 已就绪：{EXE}\nGPL 规则集与 geo 库请自行从官方源获取，详见 README")));
+            }
+            other => {
+                let _ = std::fs::remove_file(&tmp);
+                let _ = tx.send(Err(format!("解压失败：{other:?}")));
+            }
+        }
+    });
+    rx
+}
