@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.lilyrosaryeng.weir</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>weir</name>
+  <summary>国内直连、海外走 WARP 的分流代理控制台</summary>
+  <description>
+    <p>weir（堰）是一个双平台分流代理控制台：egui/eframe 前端 + mihomo 内核，国内直连、海外走 WARP。</p>
+    <p>Linux 侧使用 GNOME 系统代理 + PAC 文件分流：国内域名默认 DIRECT，只有被墙域名走代理；mihomo 挂掉时国内上网完全不受影响。</p>
+    <p>托盘三态显示内核/接管状态，关窗隐藏到托盘，托盘右键可真退出并清理痕迹。</p>
+    <p>本包只含 weir 自身（MIT）。mihomo 内核请通过面板「获取内核」按钮从官方源下载；clash-rules (GPL-3.0) 与 geoip/geosite 数据库不由本包分发。</p>
+  </description>
+  <developer id="io.github.lilyrosary-eng">
+    <name>lilyrosary-eng</name>
+  </developer>
+  <launchable type="desktop-id">weir.desktop</launchable>
+  <url type="homepage">https://github.com/lilyrosary-eng/weir</url>
+  <url type="bugtracker">https://github.com/lilyrosary-eng/weir/issues</url>
+  <provides>
+    <binary>weir</binary>
+  </provides>
+  <releases>
+    <release version="0.1.0" date="2026-11-29">
+      <description><p>首个 Linux 发布版：GNOME PAC 分流、托盘三态、关窗隐藏、零断网兜底。</p></description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>
