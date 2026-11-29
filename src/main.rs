@@ -1785,13 +1785,17 @@ impl App {
         // eframe 默认行为是收到 close 就退出；即使窗口已隐藏，第二次 close
         // 也会直接杀掉进程 —— 必须每次都取消。
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if self.tray.is_some() && self.hidden_at.is_none() && Instant::now() >= self.suppress_close_until {
+                // 顺序关键：先发 Visible(false) 再 CancelClose。
+                // 反序时 eframe 处理 CancelClose 会重置 viewport 状态，把 Visible(false) 吞掉。
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.hidden_at = Some(Instant::now());
                 self.trimmed = false;
                 self.msg = "已隐藏到托盘，右键托盘图标可退出".to_string();
                 logln!("[info] window hidden to tray (close request intercepted)");
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
         }
 
@@ -1839,6 +1843,17 @@ fn main() -> eframe::Result {
         std::process::exit(watchdog_once());
     }
     logln!("[info] weir starting");
+    // Wayland 下 winit 0.30 的 set_visible 是空实现（"Not possible on Wayland"），
+    // 导致「关窗隐藏到托盘」完全失效：窗口根本不隐藏。
+    // 强制走 XWayland：X11 后端完整支持 Visible(false/true)，托盘 ksni 走 D-Bus 不受影响。
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            // SAFETY: 单线程启动阶段修改，此时没有其他线程读取环境变量
+            unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
+            logln!("[info] unset WAYLAND_DISPLAY -> use XWayland (hide-to-tray requires X11)");
+        }
+    }
     platform_gui_init();
     if !acquire_single_instance() {
         return Ok(());
