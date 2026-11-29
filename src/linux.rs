@@ -253,8 +253,15 @@ pub fn apply_mode(mode: &str) {
 }
 
 fn apply_mode_current() {
-    let mode = crate::api_mode().unwrap_or_else(|| "rule".to_string());
-    apply_mode(&mode);
+    // 不调 API：API 超时会默认 rule，覆盖用户刚选的 global。
+    // 只在 autoconfig-url 不是我们两个 PAC 之一时设默认 rule；
+    // 用户切过模式的话 apply_mode() 已经设好对应 PAC，这里不碰。
+    let current = sh(GSETTINGS, &["get", "org.gnome.system.proxy", "autoconfig-url"])
+        .unwrap_or_default();
+    let current = current.trim_matches('\'');
+    if current != PAC_URL && current != PAC_URL_GLOBAL {
+        let _ = sh(GSETTINGS, &["set", "org.gnome.system.proxy", "autoconfig-url", PAC_URL]);
+    }
     let _ = sh(GSETTINGS, &["set", "org.gnome.system.proxy", "mode", "auto"]);
 }
 
@@ -390,4 +397,18 @@ pub fn platform_gui_init() {
     // ksni 托盘后端直接走 D-Bus StatusNotifierItem，不需要 GTK 初始化。
     // 旧 libappindicator 后端需要 gtk::init()，否则菜单构建 panic；已弃用。
     log_line(&format!("[info] GTK init skipped (ksni tray backend)"));
+}
+
+/// 进程退出时清掉 GUI 自己的 PID 文件（单实例锁痕迹）。
+/// 只删自己的：先确认文件内容是本进程 PID，避免误删后来者的文件。
+pub fn cleanup_gui_instance() {
+    match std::fs::read_to_string(WEIR_PID_FILE) {
+        Ok(raw) if raw.trim() == std::process::id().to_string() => {
+            match std::fs::remove_file(WEIR_PID_FILE) {
+                Ok(()) => log_line(&format!("[info] weir pid file removed")),
+                Err(e) => log_err(&format!("[warn] remove weir pid file failed: {e}")),
+            }
+        }
+        _ => {}
+    }
 }

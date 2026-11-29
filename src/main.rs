@@ -202,6 +202,9 @@ fn platform_gui_init() {}
 fn apply_mode(_mode: &str) {}
 
 #[cfg(windows)]
+fn cleanup_gui_instance() {}
+
+#[cfg(windows)]
 fn acquire_single_instance() -> bool {
     let name: Vec<u16> = "Local\\weir-single-instance"
         .encode_utf16()
@@ -306,7 +309,6 @@ fn trim_working_set() {
 
 // ---------- 系统代理 ----------
 
-#[cfg(windows)]
 #[cfg(windows)]
 const OVERRIDE_LIST: &str = "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;<local>";
 
@@ -1248,7 +1250,8 @@ impl App {
         // 代理开关以注册表为唯一真源：探针的 proxy_on 只用来判断"有没有变化"，
         // 界面一律读实时值，避免内核就绪后短暂闪回未接管。
         self.proxy_on = proxy_enabled();
-        if !p.mode.is_empty() {
+        // 只接受合法模式值，避免 API 返回意外字符串时两个 radio 都不选中
+        if p.mode == "rule" || p.mode == "global" {
             self.mode = p.mode;
         }
         // 运行期看门狗：内核死了就把自己的代理收回来，否则全网走死端口。
@@ -1395,6 +1398,8 @@ impl App {
                 logln!("[info] quit from tray");
                 self.quitting = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                // 窗口隐藏时 repaint 间隔是 5s，不等下一轮兜底唤醒
+                ctx.request_repaint();
             } else if ev.id == ids.show {
                 self.show_panel(ctx);
             } else if ev.id == ids.toggle {
@@ -1502,9 +1507,10 @@ impl App {
             self.msg = "内核启动中，就绪后自动接管…".to_string();
             self.spawn_kernel(KernelJob::EnableProxy);
         }
-        // 注册表写完立刻反映到界面，不等后台探针那一轮
+        // 状态写完立刻反映到界面，不等后台探针那一轮
         self.proxy_on = proxy_enabled();
         self.update_icon();
+        self.sync_tray_menu(); // 托盘「接管/停止接管」文字也要立刻跟着变
     }
 
     fn start_delay_test(&mut self) {
@@ -1579,27 +1585,16 @@ impl App {
 
         ui.label("模式");
         ui.add_space(4.0);
-        let mut picked: Option<&'static str> = None;
+        // 用内存 radio 状态而非即时返回值：egui 同一帧内两个 radio 都可能
+        // 因布局变化收到 clicked，之前用 picked+if 会出现"两个都选/都不选"。
+        let mut picked = self.mode.clone();
         ui.horizontal(|ui| {
-            if ui.radio(self.mode == "rule", "规则分流").clicked() && self.mode != "rule" {
-                picked = Some("rule");
-            }
-            if ui.radio(self.mode == "global", "全局隧道").clicked() && self.mode != "global" {
-                picked = Some("global");
-            }
+            ui.radio_value(&mut picked, "rule".to_string(), "规则分流");
+            ui.radio_value(&mut picked, "global".to_string(), "全局隧道");
         });
-        if let Some(m) = picked {
-            if api_set_mode(m) {
-                apply_mode(m);
-                self.msg = if m == "global" {
-                    "已切到全局隧道".to_string()
-                } else {
-                    "已切到规则分流".to_string()
-                };
-            } else {
-                self.msg = "切换失败：内核未响应".to_string();
-            }
-            self.refresh();
+        if picked != self.mode {
+            // 统一走 switch_mode（与托盘菜单同一路径），立即更新 self.mode
+            self.switch_mode(&picked);
         }
         ui.add_space(2.0);
         ui.small(self.mode_hint());
@@ -1700,6 +1695,7 @@ impl App {
             if ui.small_button("退出程序").clicked() {
                 self.quitting = true;
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                ui.ctx().request_repaint();
             }
         });
     }
@@ -1748,7 +1744,11 @@ impl App {
             }
         }
 
-        if ctx.input(|i| i.viewport().close_requested()) && self.tray.is_some() && !self.quitting {
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.tray.is_some()
+            && !self.quitting
+            && self.hidden_at.is_none()
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             self.hidden_at = Some(Instant::now());
@@ -1791,6 +1791,7 @@ impl Drop for App {
         }
         logln!("[info] cleanup: stopping kernel");
         kill_kernel();
+        cleanup_gui_instance();
         logln!("[info] app exiting: cleanup done");
     }
 }
