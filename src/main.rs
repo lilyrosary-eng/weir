@@ -595,7 +595,9 @@ fn set_autostart(on: bool) -> bool {
                 return false;
             }
         };
-        let cmd = format!("\"{}\"", exe.display());
+        // 开机自启走 --tray：只起托盘 + 内核，不弹面板窗口。
+        // 用户从托盘左键随时可唤出面板；手动双击 exe 仍然正常显示窗口。
+        let cmd = format!("\"{}\" --tray", exe.display());
         match hkcu.create_subkey(RUN_PATH) {
             Ok((key, _)) => match key.set_value(RUN_NAME, &cmd) {
                 Ok(()) => {
@@ -1148,8 +1150,10 @@ struct App {
 }
 
 impl App {
-    fn new() -> Self {
-        logln!("[info] app start, dir={DIR}");
+    /// start_hidden=true 时（开机自启 --tray），窗口创建即为隐藏态，
+    /// 只有托盘图标和后台服务，不弹面板。
+    fn new(start_hidden: bool) -> Self {
+        logln!("[info] app start, dir={DIR}, start_hidden={start_hidden}");
         ensure_autostart();
         let mut app = Self {
             tray: None,
@@ -1173,7 +1177,7 @@ impl App {
             probe_started: false,
             fonts_ready: false,
             quitting: false,
-            hidden_at: None,
+            hidden_at: if start_hidden { Some(Instant::now()) } else { None },
             trimmed: false,
             suppress_close_until: Instant::now(),
         };
@@ -1859,14 +1863,24 @@ fn main() -> eframe::Result {
     if !acquire_single_instance() {
         return Ok(());
     }
+    // --tray：开机自启用。窗口创建即隐藏，只有托盘 + 后台服务，不弹面板。
+    // 手动双击 exe 不带此参数，正常显示窗口。
+    let start_hidden = std::env::args().any(|a| a == "--tray");
+    if start_hidden {
+        logln!("[info] --tray: start with hidden window (tray only)");
+    }
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([460.0, 330.0])
+        .with_min_inner_size([420.0, 300.0])
+        .with_title("weir · 分流控制台");
+    if start_hidden {
+        viewport = viewport.with_visible(false);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([460.0, 330.0])
-            .with_min_inner_size([420.0, 300.0])
-            .with_title("weir · 分流控制台"),
+        viewport,
         ..Default::default()
     };
-    let mut app = App::new();
+    let mut app = App::new(start_hidden);
     eframe::run_ui_native("weir · 分流控制台", options, move |ui, frame| {
         app.frame_ui(ui, frame);
     })
