@@ -1147,6 +1147,9 @@ struct App {
     /// 显示面板后短暂忽略 close_requested —— 窗口系统里可能残留旧的 close 事件，
     /// 不忽略会导致面板刚显示就又被隐藏（"关闭窗口不行"的根因）。
     suppress_close_until: Instant,
+    /// --tray 启动时，构造期 with_visible(false) 可能未落地；
+    /// 第一帧再补发一次 Visible(false)，确保窗口真的不可见。
+    initial_hide_pending: bool,
 }
 
 impl App {
@@ -1180,6 +1183,7 @@ impl App {
             hidden_at: if start_hidden { Some(Instant::now()) } else { None },
             trimmed: false,
             suppress_close_until: Instant::now(),
+            initial_hide_pending: start_hidden,
         };
         // 先清残留代理，再拉内核：不能出现"代理开着但端口没人"的窗口
         if proxy_enabled() && !port_open() && proxy_is_ours() {
@@ -1725,6 +1729,11 @@ impl App {
 
     fn frame_ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if self.initial_hide_pending {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.initial_hide_pending = false;
+            logln!("[info] first-frame hide applied (--tray)");
+        }
         if !self.fonts_ready {
             setup_cjk_fonts(&ctx);
             self.fonts_ready = true;
@@ -1786,22 +1795,22 @@ impl App {
             }
         }
 
-        // 关键：只要不是"真的要退出"，任何 close_requested 都必须 CancelClose。
-        // eframe 默认行为是收到 close 就退出；即使窗口已隐藏，第二次 close
-        // 也会直接杀掉进程 —— 必须每次都取消。
+        // 关键：只要不是"真的要退出"，任何 close_requested 都必须：
+        //   先 Visible(false) 真隐藏窗口，再 CancelClose 阻止 eframe 退出进程。
+        // 不能依赖 hidden_at 判断"是否已隐藏"—— --tray 启动时 hidden_at 预置为 Some，
+        // 但窗口可能仍可见（构造期 with_visible 未落地），此时点 X 只发 CancelClose
+        // 会导致窗口关不掉。一律重发 Visible(false) 才可靠。
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
-            if self.tray.is_some() && self.hidden_at.is_none() && Instant::now() >= self.suppress_close_until {
-                // 顺序关键：先发 Visible(false) 再 CancelClose。
-                // 反序时 eframe 处理 CancelClose 会重置 viewport 状态，把 Visible(false) 吞掉。
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if self.hidden_at.is_none() {
                 self.hidden_at = Some(Instant::now());
                 self.trimmed = false;
-                self.msg = "已隐藏到托盘，右键托盘图标可退出".to_string();
                 logln!("[info] window hidden to tray (close request intercepted)");
             } else {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                logln!("[info] close_requested while already hidden -> re-hide + cancel");
             }
+            self.msg = "已隐藏到托盘，右键托盘图标可退出".to_string();
         }
 
         // 隐藏 5 秒后回收一次工作集：此时窗口不可见，GL/图集页都是冷页
